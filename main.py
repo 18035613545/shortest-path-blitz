@@ -5,15 +5,6 @@ from _heapq import heappop, heappush
 from itertools import islice
 
 
-class _JsonCtx:
-    strict = False
-    object_hook = None
-    object_pairs_hook = None
-    parse_float = float
-    parse_int = int
-    parse_constant = None
-
-
 def _run_dijkstra_packed(adj, dist, s, targets):
     dist[s] = s
     h = [s]
@@ -139,7 +130,7 @@ def _run_dial_packed(adj, dist, s, targets):
             cur_shift += 32768
 
 
-def _run_dijkstra_touched(adj, dist, s, targets, inf):
+def _run_dijkstra_touched(adj, dist, s, targets):
     dist[s] = s
     touched = [s]
     t_append = touched.append
@@ -157,8 +148,7 @@ def _run_dijkstra_touched(adj, dist, s, targets, inf):
                     nd = d + e
                     v = e & 32767
                     if nd < dist[v]:
-                        if dist[v] == inf:
-                            t_append(v)
+                        t_append(v)
                         dist[v] = nd
                         _push(h, nd)
     elif len(targets) == 1:
@@ -174,8 +164,7 @@ def _run_dijkstra_touched(adj, dist, s, targets, inf):
                     nd = d + e
                     v = e & 32767
                     if nd < dist[v]:
-                        if dist[v] == inf:
-                            t_append(v)
+                        t_append(v)
                         dist[v] = nd
                         _push(h, nd)
     else:
@@ -193,8 +182,7 @@ def _run_dijkstra_touched(adj, dist, s, targets, inf):
                     nd = d + e
                     v = e & 32767
                     if nd < dist[v]:
-                        if dist[v] == inf:
-                            t_append(v)
+                        t_append(v)
                         dist[v] = nd
                         _push(h, nd)
     return touched
@@ -237,20 +225,9 @@ def solve() -> None:
             _write_output(out_path, "\n".join(["0" if s == t else "-1" for s, t in zip(it, it)]) + "\n")
             return
 
-    nums = None
     lb = len(b)
-    if lb > 4096:
-        try:
-            import _json
-
-            s_json = "[" + b.strip().translate(bytes.maketrans(b" \n\r\t", b",,,,")).decode("ascii") + "]"
-            nums, end = _json.make_scanner(_JsonCtx())(s_json, 0)
-            if end != len(s_json):
-                nums = None
-        except Exception:
-            nums = None
-
-    it = iter(nums) if nums is not None else map(int, b.split())
+    nums = list(map(int, b.split()))
+    it = iter(nums)
     n = next(it)
     m = next(it)
     q = next(it)
@@ -262,11 +239,12 @@ def solve() -> None:
     adj = [[] for _ in range(n)]
     eit = islice(it, 3 * m)
     for u, v, w in zip(eit, eit, eit):
-        adj[u].append((w << 15) | v)
+        adj[u].append(w * 32768 + v)
 
     pairs = list(zip(it, it))
     FULL = ()
     by_src = {}
+    self_srcs = None
     full_flag = False
     uniq = None
     if q > 1024 and len(set(pairs[:256])) < 128:
@@ -285,6 +263,11 @@ def solve() -> None:
                 if len(ts) > 256:
                     by_src[s] = FULL
                     full_flag = True
+        else:
+            if self_srcs is None:
+                self_srcs = {s}
+            else:
+                self_srcs.add(s)
 
     if not by_src:
         _write_output(out_path, "0\n" * q)
@@ -295,11 +278,7 @@ def solve() -> None:
     _str = str
 
     if num_srcs <= 16:
-        use_dial = (
-            nums is not None
-            and lb < 13 * (m + q)
-            and max(islice(nums, 5, 3 + 3 * m, 3)) <= 64
-        )
+        use_dial = lb < 13 * (m + q) and max(islice(nums, 5, 3 + 3 * m, 3)) <= 64
         dists = [None] * n
         if use_dial:
             for s, targets in by_src.items():
@@ -313,17 +292,24 @@ def solve() -> None:
                 dists[s] = dist
 
         if full_flag or q <= sum(map(len, by_src.values())) * 2:
-            out = (
-                "\n".join(
-                    [
-                        "0"
-                        if s == t
-                        else ("-1" if (dt := dists[s][t]) == inf else _str(dt >> 15))
-                        for s, t in pairs
-                    ]
+            if self_srcs is None or self_srcs.issubset(by_src):
+                if num_srcs == 1:
+                    d0 = dists[next(iter(by_src))]
+                    out = "\n".join(["-1" if (dt := d0[t]) == inf else _str(dt >> 15) for _, t in pairs]) + "\n"
+                else:
+                    out = "\n".join(["-1" if (dt := dists[s][t]) == inf else _str(dt >> 15) for s, t in pairs]) + "\n"
+            else:
+                out = (
+                    "\n".join(
+                        [
+                            "0"
+                            if s == t
+                            else ("-1" if (dt := dists[s][t]) == inf else _str(dt >> 15))
+                            for s, t in pairs
+                        ]
+                    )
+                    + "\n"
                 )
-                + "\n"
-            )
         else:
             if uniq is None:
                 uniq = set(pairs)
@@ -351,7 +337,7 @@ def solve() -> None:
         dist = [inf] * n
         ans = {}
         for s, targets in by_src.items():
-            touched = _run_dijkstra_touched(adj, dist, s, targets, inf)
+            touched = _run_dijkstra_touched(adj, dist, s, targets)
             q_targets = extra[s] if targets is FULL else targets
             for t in q_targets:
                 dt = dist[t]
